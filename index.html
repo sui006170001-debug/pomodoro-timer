@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ポモドーロタイマー</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', sans-serif;
+      background: #1a1a2e;
+      color: #eee;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 32px;
+    }
+
+    h1 {
+      font-size: 1.4rem;
+      letter-spacing: 0.15em;
+      color: #a0a8d0;
+      text-transform: uppercase;
+    }
+
+    /* Mode tabs */
+    .modes {
+      display: flex;
+      gap: 8px;
+    }
+
+    .mode-btn {
+      padding: 8px 20px;
+      border: 2px solid #444;
+      background: transparent;
+      color: #aaa;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 0.85rem;
+      transition: all 0.2s;
+    }
+
+    .mode-btn.active {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 12%, transparent);
+    }
+
+    /* SVG ring timer */
+    .ring-wrap {
+      position: relative;
+      width: 260px;
+      height: 260px;
+    }
+
+    .ring-wrap svg {
+      transform: rotate(-90deg);
+      width: 100%;
+      height: 100%;
+    }
+
+    .ring-bg {
+      fill: none;
+      stroke: #2e2e4a;
+      stroke-width: 12;
+    }
+
+    .ring-progress {
+      fill: none;
+      stroke: var(--accent);
+      stroke-width: 12;
+      stroke-linecap: round;
+      transition: stroke-dashoffset 0.8s linear, stroke 0.4s;
+      filter: drop-shadow(0 0 6px var(--accent));
+    }
+
+    .ring-center {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+
+    #display {
+      font-size: 3.6rem;
+      font-weight: 300;
+      letter-spacing: 0.05em;
+      color: #fff;
+    }
+
+    #phase-label {
+      font-size: 0.8rem;
+      color: #888;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    /* Controls */
+    .controls {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+    }
+
+    .btn {
+      padding: 14px 36px;
+      border: none;
+      border-radius: 999px;
+      font-size: 1rem;
+      cursor: pointer;
+      transition: transform 0.1s, opacity 0.2s;
+    }
+
+    .btn:active { transform: scale(0.96); }
+
+    #startBtn {
+      background: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      min-width: 120px;
+      box-shadow: 0 4px 20px color-mix(in srgb, var(--accent) 40%, transparent);
+    }
+
+    #resetBtn {
+      background: #2e2e4a;
+      color: #888;
+      font-size: 0.85rem;
+      padding: 12px 22px;
+    }
+
+    /* Session dots */
+    .sessions {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .session-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #2e2e4a;
+      transition: background 0.3s;
+    }
+
+    .session-dot.done {
+      background: var(--accent);
+      box-shadow: 0 0 6px var(--accent);
+    }
+
+    /* Stats */
+    .stats {
+      display: flex;
+      gap: 32px;
+      font-size: 0.8rem;
+      color: #666;
+    }
+
+    .stat span {
+      display: block;
+      font-size: 1.3rem;
+      font-weight: 600;
+      color: #bbb;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+<h1>🍅 ポモドーロ</h1>
+
+<div class="modes">
+  <button class="mode-btn active" data-mode="work">集中</button>
+  <button class="mode-btn" data-mode="short">短い休憩</button>
+  <button class="mode-btn" data-mode="long">長い休憩</button>
+</div>
+
+<div class="ring-wrap">
+  <svg viewBox="0 0 260 260">
+    <circle class="ring-bg" cx="130" cy="130" r="114"/>
+    <circle class="ring-progress" id="ring" cx="130" cy="130" r="114"/>
+  </svg>
+  <div class="ring-center">
+    <div id="display">25:00</div>
+    <div id="phase-label">集中タイム</div>
+  </div>
+</div>
+
+<div class="controls">
+  <button class="btn" id="resetBtn">リセット</button>
+  <button class="btn" id="startBtn">スタート</button>
+</div>
+
+<div class="sessions" id="sessionDots"></div>
+
+<div class="stats">
+  <div class="stat">完了セッション<span id="totalSessions">0</span></div>
+  <div class="stat">集中時間(分)<span id="totalMinutes">0</span></div>
+</div>
+
+<script>
+  const MODES = {
+    work:  { label: '集中タイム',   minutes: 25, accent: '#e05a5a' },
+    short: { label: '短い休憩',     minutes: 5,  accent: '#4caf7d' },
+    long:  { label: '長い休憩',     minutes: 15, accent: '#5b8dd9' },
+  };
+
+  const CIRCUMFERENCE = 2 * Math.PI * 114; // r=114
+
+  let mode = 'work';
+  let totalSeconds = 0;
+  let remaining = 0;
+  let running = false;
+  let interval = null;
+  let completedSessions = 0;
+  let totalWorkMinutes = 0;
+
+  const display     = document.getElementById('display');
+  const phaseLabel  = document.getElementById('phase-label');
+  const ring        = document.getElementById('ring');
+  const startBtn    = document.getElementById('startBtn');
+  const resetBtn    = document.getElementById('resetBtn');
+  const sessionDots = document.getElementById('sessionDots');
+  const totalSessionsEl = document.getElementById('totalSessions');
+  const totalMinutesEl  = document.getElementById('totalMinutes');
+
+  ring.style.strokeDasharray = CIRCUMFERENCE;
+
+  function setAccent(color) {
+    document.documentElement.style.setProperty('--accent', color);
+  }
+
+  function setMode(m) {
+    mode = m;
+    stopTimer();
+    const cfg = MODES[m];
+    totalSeconds = cfg.minutes * 60;
+    remaining = totalSeconds;
+    phaseLabel.textContent = cfg.label;
+    setAccent(cfg.accent);
+    updateDisplay();
+    updateRing(1);
+    document.querySelectorAll('.mode-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.mode === m);
+    });
+  }
+
+  function pad(n) { return String(n).padStart(2, '0'); }
+
+  function updateDisplay() {
+    const m = Math.floor(remaining / 60);
+    const s = remaining % 60;
+    display.textContent = `${pad(m)}:${pad(s)}`;
+    document.title = `${pad(m)}:${pad(s)} — ポモドーロ`;
+  }
+
+  function updateRing(fraction) {
+    ring.style.strokeDashoffset = CIRCUMFERENCE * (1 - fraction);
+  }
+
+  function tick() {
+    if (remaining <= 0) {
+      completeSession();
+      return;
+    }
+    remaining--;
+    updateDisplay();
+    updateRing(remaining / totalSeconds);
+  }
+
+  function completeSession() {
+    stopTimer();
+    playBeep();
+    if (mode === 'work') {
+      completedSessions++;
+      totalWorkMinutes += MODES.work.minutes;
+      totalSessionsEl.textContent = completedSessions;
+      totalMinutesEl.textContent = totalWorkMinutes;
+      renderDots();
+      // auto switch to break
+      const nextMode = completedSessions % 4 === 0 ? 'long' : 'short';
+      setTimeout(() => setMode(nextMode), 800);
+    } else {
+      setTimeout(() => setMode('work'), 800);
+    }
+  }
+
+  function startTimer() {
+    running = true;
+    startBtn.textContent = '一時停止';
+    interval = setInterval(tick, 1000);
+  }
+
+  function stopTimer() {
+    running = false;
+    startBtn.textContent = 'スタート';
+    clearInterval(interval);
+    interval = null;
+  }
+
+  function renderDots() {
+    sessionDots.innerHTML = '';
+    const count = Math.max(4, completedSessions + (completedSessions % 4 === 0 ? 0 : 4 - completedSessions % 4));
+    for (let i = 0; i < count; i++) {
+      const d = document.createElement('div');
+      d.className = 'session-dot' + (i < completedSessions ? ' done' : '');
+      sessionDots.appendChild(d);
+    }
+  }
+
+  function playBeep() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.25, 0.5].forEach(offset => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.frequency.value = mode === 'work' ? 880 : 660;
+        gain.gain.setValueAtTime(0.3, ctx.currentTime + offset);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + offset + 0.3);
+        osc.start(ctx.currentTime + offset);
+        osc.stop(ctx.currentTime + offset + 0.3);
+      });
+    } catch(e) {}
+  }
+
+  // Event listeners
+  startBtn.addEventListener('click', () => {
+    if (running) stopTimer(); else startTimer();
+  });
+
+  resetBtn.addEventListener('click', () => setMode(mode));
+
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+
+  // Init
+  setMode('work');
+  renderDots();
+</script>
+</body>
+</html>
